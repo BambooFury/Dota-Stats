@@ -2,6 +2,11 @@
 
 # Dota 2 Stats for Millennium
 
+[![Version](https://img.shields.io/badge/version-v2.1.0-66c0f4?style=for-the-badge)](plugin.json)
+[![Downloads](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fsteambrew.app%2Fapi%2Fv1%2Fplugin%2Ff73f8fd41cdd&query=%24.downloadCount&label=downloads&style=for-the-badge&color=66c0f4&labelColor=171a21)](https://steambrew.app/plugin/f73f8fd41cdd)
+[![Stars](https://img.shields.io/github/stars/BambooFury/Dota-Stats?style=for-the-badge&color=ffd700)](https://github.com/BambooFury/Dota-Stats/stargazers)
+[![License](https://img.shields.io/badge/license-MIT-4cbb17?style=for-the-badge)](LICENSE)
+
 A [Millennium](https://steambrew.app/) plugin that displays Dota 2 player statistics directly on Steam profile pages.
 
 <br/>
@@ -40,13 +45,6 @@ A [Millennium](https://steambrew.app/) plugin that displays Dota 2 player statis
 4. Enter the plugin ID and click **"Install"**
 5. Restart Steam when prompte
 
-### Method 2: Manual Installation
-
-1. Download the latest release from [Releases](https://github.com/BambooFury/Dota-Stats/releases)
-2. Extract to your Steam plugins folder:
-   - **Windows:** `C:\Program Files (x86)\Steam\plugins\dotastats`
-3. Restart Steam and enable the plugin in Millennium settings
-   
 ## License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.

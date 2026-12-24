@@ -1,4 +1,4 @@
-export const STRATZ_API = "https://calm-rat-32.bamboofury.deno.net";
+export const STRATZ_API = "https://vercel-snowy-delta-92.vercel.app/api/stratz";
 
 export const RANK_ICON_CDN = "https://cdn.jsdelivr.net/gh/BambooFury/Dota-Stats@main/static";
 export const DOTA_PLUS_ICON = "https://cdn.jsdelivr.net/gh/BambooFury/Dota-Stats@main/static/dota_plus.png";

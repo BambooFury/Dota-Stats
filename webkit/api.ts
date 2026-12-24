@@ -1,15 +1,22 @@
 import { STRATZ_API } from "./constants";
+import { fetchJson } from "./network";
 import { getMmrFromRank } from "./utils";
 import type { DotaStats, HeroStat, OpenDotaStats, TeammateStat } from "./types";
 
+export function fetchStratzQuery(query: string): Promise<any> {
+  return fetchJson(STRATZ_API, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query }),
+  }, 15000);
+}
+
 export async function fetchOpenDotaStats(steamId: string): Promise<OpenDotaStats | null> {
   try {
-    const [playerRes, wlRes] = await Promise.all([
-      fetch(`https://api.opendota.com/api/players/${steamId}`),
-      fetch(`https://api.opendota.com/api/players/${steamId}/wl`),
+    const [player, wl] = await Promise.all([
+      fetchJson(`https://api.opendota.com/api/players/${steamId}`, {}, 8000),
+      fetchJson(`https://api.opendota.com/api/players/${steamId}/wl`, {}, 8000),
     ]);
-    const player = await playerRes.json();
-    const wl = await wlRes.json();
     if (!player || player.profile === undefined) return null;
 
     const rankTier: number = player.rank_tier ?? 0;
@@ -72,15 +79,7 @@ export async function fetchDotaStats(steamId: string): Promise<DotaStats | null>
   `;
 
   try {
-    const res = await fetch(STRATZ_API, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ query }),
-    });
-
-    const json = await res.json();
+    const json = await fetchStratzQuery(query);
     const player = json?.data?.player;
     if (!player) return null;
 

@@ -1,0 +1,8 @@
+{
+  "name": "dotastats-stratz-vercel",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "22.x"
+  }
+}

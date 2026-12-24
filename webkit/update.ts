@@ -1,5 +1,5 @@
-import { STRATZ_API } from "./constants";
-import { fetchDotaStats, fetchOpenDotaStats } from "./api";
+import { fetchDotaStats, fetchOpenDotaStats, fetchStratzQuery } from "./api";
+import { buildExpandedQuery } from "./expanded-query";
 import { buildActivityFromDates } from "./activity";
 import { buildHeroesHtml } from "./heroes";
 import { buildRecentMatchesHtml } from "./recent";
@@ -9,12 +9,43 @@ import { ICONS } from "./icons";
 import { renderTemplate, TEMPLATES } from "./template";
 import type { TeammateStat } from "./types";
 
+function showLoadError(element: Element, message: string, retry: () => void) {
+  const text = document.createElement("span");
+  text.textContent = message;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "dotastats-retry";
+  button.textContent = "Retry";
+  button.addEventListener("click", () => {
+    button.disabled = true;
+    retry();
+  }, { once: true });
+  element.replaceChildren(text, button);
+}
+
 export async function updateWidget(container: Element, steamId: string) {
   container.innerHTML = TEMPLATES.skeleton;
 
+  let primaryDone = false;
+  let fallbackPromise: ReturnType<typeof fetchOpenDotaStats> | undefined;
+  const fallbackTimer = setTimeout(() => {
+    if (primaryDone) return;
+    fallbackPromise = fetchOpenDotaStats(steamId);
+    void fallbackPromise.then(fallback => {
+      if (primaryDone || !fallback || !container.isConnected) return;
+      container.innerHTML = buildFallbackWidgetHtml(fallback);
+      const notice = container.querySelector(".dotastats-fallback-notice");
+      if (notice) notice.textContent = "Loading STRATZ details · via OpenDota";
+    });
+  }, 1800);
+
   const stats = await fetchDotaStats(steamId);
+  primaryDone = true;
+  clearTimeout(fallbackTimer);
+  if (!container.isConnected) return;
   if (!stats) {
-    const fallback = await fetchOpenDotaStats(steamId);
+    const fallback = await (fallbackPromise ?? fetchOpenDotaStats(steamId));
+    if (!container.isConnected) return;
     if (fallback) {
       container.innerHTML = buildFallbackWidgetHtml(fallback);
     } else {
@@ -29,160 +60,125 @@ export async function updateWidget(container: Element, steamId: string) {
     const heroEl = container.querySelector(`#dotastats-heroes-${steamId}`);
     if (heroEl) heroEl.outerHTML = buildHeroesHtml(stats.topHeroes, steamId);
 
+
     const loadedMore = new Set<string>();
     (window as any).__dotastats_load_more = async (id: string) => {
       if (loadedMore.has(id)) return;
       loadedMore.add(id);
 
-      try {
-        const q2 = `{ player(steamAccountId: ${steamId}) {
-        matchesGroupBy(request: { groupBy: LANE, playerList: SINGLE, take: 50000 }) {
-          ... on MatchGroupByLaneType { lane matchCount }
-        }
-      } }`;
-      const r2 = await fetch(STRATZ_API, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: q2 }),
-      });
-      const j2 = await r2.json();
-      const p2 = j2?.data?.player;
-      const LANE_MAP: Record<string, number> = {
-        "SAFE_LANE": 1, "MID_LANE": 2, "OFF_LANE": 3, "JUNGLE": 4, "ROAMING": 5,
-        "1": 1, "2": 2, "3": 3, "4": 4, "5": 5,
-      };
-      const LANE_TO_ROLE: Record<number, number> = {
-        1: 1,
-        2: 2,
-        3: 3,
-        4: 4,
-        5: 5,
-      };
-      const roleCountMap: Record<number, number> = {};
-      for (const g of (p2?.matchesGroupBy ?? [])) {
-        const rawLane = g.lane;
-        let lane: number;
-        if (typeof rawLane === "number") {
-          lane = rawLane;
-        } else {
-          lane = LANE_MAP[String(rawLane ?? "").toUpperCase()] ?? 0;
-        }
-        const role = LANE_TO_ROLE[lane] ?? 0;
-        if (role >= 1 && role <= 5) roleCountMap[role] = (roleCountMap[role] ?? 0) + (g.matchCount ?? 0);
-      }
-      const mainRoleEntry = Object.entries(roleCountMap).sort((a, b) => b[1] - a[1])[0];
-      const mainRole = mainRoleEntry ? parseInt(mainRoleEntry[0]) : null;
+      let detailsLoading = false;
+      const loadDetails = async () => {
+        if (detailsLoading) return;
+        detailsLoading = true;
+        const retry = () => void loadDetails();
+        try {
+          const yearStart = Math.floor(new Date(new Date().getFullYear(), 0, 1).getTime() / 1000);
+          const result = await fetchStratzQuery(buildExpandedQuery(steamId, yearStart));
+          const player = result?.data?.player;
+          if (!player) throw new Error("STRATZ details unavailable");
+          if (!container.isConnected) return;
 
-      const ROLE_NAMES: Record<number, string> = { 1: "Carry", 2: "Mid", 3: "Offlane", 4: "Soft Support", 5: "Hard Support" };
-      const ROLE_ICONS: Record<number, string> = {
-        1: ICONS.roleCarry,
-        2: ICONS.roleMid,
-        3: ICONS.roleOfflane,
-        4: ICONS.roleSoftSupport,
-        5: ICONS.roleHardSupport,
-      };
+          const recentEl = container.querySelector(`#dotastats-recent-${steamId}`);
+          const tmEl = container.querySelector(`#dotastats-teammates-${steamId}`);
+          const roleEl = container.querySelector(`#dotastats-role-${steamId}`);
+          const actEl = container.querySelector(`#dotastats-activity-${steamId}`);
 
-      if (mainRole) {
-        const roleEl = container.querySelector(`#dotastats-role-${steamId}`);
-        if (roleEl) roleEl.innerHTML = renderTemplate(TEMPLATES.role, {
-          roleIcon: ROLE_ICONS[mainRole] ?? "",
-          mainRole,
-          roleName: ROLE_NAMES[mainRole] ?? "",
-        });
-      }
-    } catch(e) { console.error('[dotastats] q2 error', e); }
-
-    try {
-      const fetchMatchPage = async (skip: number) => {
-        const q = `{ player(steamAccountId: ${steamId}) {
-          matches(request: { take: 100, skip: ${skip} }) {
-            didRadiantWin
-            players {
-              steamAccountId
-              isRadiant
-              heroId
-              steamAccount { name avatar isAnonymous }
-            }
+          if (recentEl && Array.isArray(player.m0)) {
+            const recent5 = player.m0.slice(0, 5).map((match: any) => {
+              const me = (match.players ?? []).find((p: any) => String(p.steamAccountId) === String(steamId));
+              if (!me) return null;
+              const win = (me.isRadiant && match.didRadiantWin) || (!me.isRadiant && !match.didRadiantWin);
+              return { win, heroShortName: stats.heroMap[me.heroId]?.shortName ?? "" };
+            }).filter(Boolean) as { win: boolean; heroShortName: string }[];
+            const html = buildRecentMatchesHtml(recent5, steamId);
+            if (html) recentEl.outerHTML = html;
+            else recentEl.textContent = "No recent matches";
+          } else if (recentEl) {
+            showLoadError(recentEl, "Could not load recent matches", retry);
           }
-        } }`;
-        const r = await fetch(STRATZ_API, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ query: q }),
-        });
-        const j = await r.json();
-        return j?.data?.player?.matches ?? [];
+
+          const roleNames: Record<number, string> = { 1: "Carry", 2: "Mid", 3: "Offlane", 4: "Soft Support", 5: "Hard Support" };
+          const roleIcons: Record<number, string> = {
+            1: ICONS.roleCarry, 2: ICONS.roleMid, 3: ICONS.roleOfflane,
+            4: ICONS.roleSoftSupport, 5: ICONS.roleHardSupport,
+          };
+          const laneMap: Record<string, number> = {
+            SAFE_LANE: 1, MID_LANE: 2, OFF_LANE: 3, JUNGLE: 4, ROAMING: 5,
+            "1": 1, "2": 2, "3": 3, "4": 4, "5": 5,
+          };
+          if (roleEl && Array.isArray(player.roles)) {
+            const counts: Record<number, number> = {};
+            for (const group of player.roles) {
+              const lane = laneMap[String(group.lane ?? "").toUpperCase()] ?? 0;
+              if (lane) counts[lane] = (counts[lane] ?? 0) + (group.matchCount ?? 0);
+            }
+            const role = Number(Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0);
+            if (role) roleEl.innerHTML = renderTemplate(TEMPLATES.role, {
+              roleIcon: roleIcons[role] ?? "", mainRole: role, roleName: roleNames[role] ?? "",
+            });
+            else roleEl.textContent = "—";
+          } else if (roleEl) {
+            showLoadError(roleEl, "Could not load role", retry);
+          }
+
+          if (actEl && Array.isArray(player.activity)) {
+            const count = player.activity.reduce((sum: number, group: any) => sum + (group.matchCount ?? 0), 0);
+            actEl.outerHTML = buildActivityFromDates(count, steamId);
+          } else if (actEl) {
+            showLoadError(actEl, "Could not load activity", retry);
+          }
+
+          if (tmEl) {
+            const pages = Array.from({ length: 10 }, (_, i) => player[`m${i * 100}`]);
+            if (!pages.every(Array.isArray)) {
+              showLoadError(tmEl, "Could not load teammates", retry);
+              return;
+            }
+            const teammates: Record<string, { name: string; avatar: string | null; isPrivate: boolean; count: number; wins: number }> = {};
+            for (const match of pages.flat()) {
+              const players: any[] = match.players ?? [];
+              const me = players.find(p => String(p.steamAccountId) === String(steamId));
+              if (!me) continue;
+              const won = (me.isRadiant && match.didRadiantWin) || (!me.isRadiant && !match.didRadiantWin);
+              for (const player of players) {
+                if (String(player.steamAccountId) === String(steamId) || player.isRadiant !== me.isRadiant || !player.steamAccountId) continue;
+                const id = String(player.steamAccountId);
+                if (!teammates[id]) teammates[id] = {
+                  name: player.steamAccount?.name ?? "Unknown",
+                  avatar: player.steamAccount?.avatar ?? null,
+                  isPrivate: player.steamAccount?.isAnonymous ?? false,
+                  count: 0, wins: 0,
+                };
+                teammates[id].count++;
+                if (won) teammates[id].wins++;
+              }
+            }
+            const topTeammates: TeammateStat[] = Object.entries(teammates)
+              .sort((a, b) => b[1].count - a[1].count)
+              .slice(0, 3)
+              .map(([id, t]) => ({
+                steamAccountId: Number(id), name: t.name, avatar: t.avatar,
+                matchCount: t.count, winCount: t.wins, isPrivate: t.isPrivate,
+              }));
+            tmEl.innerHTML = buildTeammatesHtml(topTeammates) || TEMPLATES.noData;
+          }
+        } catch (error) {
+          console.error("[dotastats] details error", error);
+          const sections = [
+            [`#dotastats-recent-${steamId}`, "Could not load recent matches"],
+            [`#dotastats-teammates-${steamId}`, "Could not load teammates"],
+            [`#dotastats-role-${steamId}`, "Could not load role"],
+            [`#dotastats-activity-${steamId}`, "Could not load activity"],
+          ];
+          for (const [selector, message] of sections) {
+            const element = container.querySelector(selector);
+            if (element) showLoadError(element, message, retry);
+          }
+        } finally {
+          detailsLoading = false;
+        }
       };
-
-      const batch1 = await Promise.all(Array.from({ length: 5 }, (_, i) => fetchMatchPage(i * 100)));
-      const batch2 = await Promise.all(Array.from({ length: 5 }, (_, i) => fetchMatchPage((i + 5) * 100)));
-      const allMatches: any[] = [...batch1.flat(), ...batch2.flat()];
-
-      const recentEl = container.querySelector(`#dotastats-recent-${steamId}`);
-      if (recentEl) {
-        const recent5 = allMatches.slice(0, 5).map((match: any) => {
-          const players: any[] = match.players ?? [];
-          const me = players.find((p: any) => String(p.steamAccountId) === String(steamId));
-          if (!me) return null;
-          const win = (me.isRadiant && match.didRadiantWin) || (!me.isRadiant && !match.didRadiantWin);
-          const heroShortName = stats.heroMap[me.heroId]?.shortName ?? "";
-          return { win, heroShortName };
-        }).filter(Boolean) as { win: boolean; heroShortName: string }[];
-        recentEl.outerHTML = buildRecentMatchesHtml(recent5, steamId);
-      }
-
-      const matches2b: any[] = allMatches;
-      const tmMap: Record<string, { name: string; avatar: string | null; isPrivate: boolean; count: number; wins: number }> = {};
-      for (const match of matches2b) {
-        const players: any[] = match.players ?? [];
-        const me = players.find((p: any) => String(p.steamAccountId) === String(steamId));
-        if (!me) continue;
-        const myWin = (me.isRadiant && match.didRadiantWin) || (!me.isRadiant && !match.didRadiantWin);
-        for (const p of players) {
-          if (String(p.steamAccountId) === String(steamId)) continue;
-          if (p.isRadiant !== me.isRadiant) continue;
-          const id = String(p.steamAccountId);
-          if (!tmMap[id]) tmMap[id] = { name: p.steamAccount?.name ?? "Unknown", avatar: p.steamAccount?.avatar ?? null, isPrivate: p.steamAccount?.isAnonymous ?? false, count: 0, wins: 0 };
-          tmMap[id].count++;
-          if (myWin) tmMap[id].wins++;
-        }
-      }
-      const topTeammates: TeammateStat[] = Object.entries(tmMap)
-        .sort((a, b) => b[1].count - a[1].count)
-        .slice(0, 3)
-        .map(([id, t]) => ({
-          steamAccountId: parseInt(id),
-          name: t.name,
-          avatar: t.avatar,
-          matchCount: t.count,
-          winCount: t.wins,
-          isPrivate: t.isPrivate,
-        }));
-      const tmEl = container.querySelector(`#dotastats-teammates-${steamId}`);
-      if (tmEl) {
-        const tmHtml = buildTeammatesHtml(topTeammates);
-        tmEl.innerHTML = tmHtml || TEMPLATES.noData;
-      }
-    } catch(e) { console.error('[dotastats] q2b error', e); }
-
-    try {
-      const yearStart = Math.floor(new Date(new Date().getFullYear(), 0, 1).getTime() / 1000);
-      const q3 = `{ player(steamAccountId: ${steamId}) {
-        matchesGroupBy(request: { groupBy: HERO, playerList: SINGLE, startDateTime: ${yearStart}, take: 50000 }) {
-          ... on MatchGroupByHeroType { matchCount }
-        }
-      } }`;
-      const r3 = await fetch(STRATZ_API, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: q3 }),
-      });
-      const j3 = await r3.json();
-      const activityCount: number = (j3?.data?.player?.matchesGroupBy ?? [])
-        .reduce((sum: number, g: any) => sum + (g.matchCount ?? 0), 0);
-      const actEl = container.querySelector(`#dotastats-activity-${steamId}`);
-      if (actEl) actEl.outerHTML = buildActivityFromDates(activityCount, steamId);
-    } catch(e) { console.error('[dotastats] q3 error', e); }
+      await loadDetails();
     };
   }
 }

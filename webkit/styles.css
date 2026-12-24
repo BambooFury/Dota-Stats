@@ -653,6 +653,17 @@
   padding: 2px 0;
 }
 
+.dotastats-retry {
+  margin-left: 8px;
+  padding: 2px 6px;
+  border: 1px solid #526578;
+  border-radius: 3px;
+  background: transparent;
+  color: #aabac8;
+  cursor: pointer;
+  font-size: 10px;
+}
+
 .dotastats-role-content {
   display: inline-flex;
   align-items: center;
